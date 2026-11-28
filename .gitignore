@@ -1,0 +1,35 @@
+# ---------------------------------------------------------------- 不能上傳的資料
+# 公司、客戶、發票、信封、列印紀錄都只存在本機。送出 commit 前先看一下 git status。
+data/
+logs/
+layouts/
+settings.json
+organization.json
+erp_api.json
+envelope_layout.json
+reply_layout.json
+列印紀錄.csv
+
+# 匯出的 Word 發票
+*.doc
+*.docx
+*.rtf
+
+# ---------------------------------------------------------------- Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+.venv/
+venv/
+env/
+
+# ---------------------------------------------------------------- 編輯器與作業系統
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

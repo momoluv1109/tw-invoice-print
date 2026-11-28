@@ -1,0 +1,14 @@
+{
+  "_說明": "自己公司的資料。第一次開啟程式時會複製成 organization.json,改那一份;organization.json 不會上傳。",
+  "senders": [
+    {"short": "範例公司", "name": "範例股份有限公司", "tel": "02-12345678"},
+    {"short": "範例二廠", "name": "範例二廠有限公司", "tel": "02-12345679"}
+  ],
+  "address": "新北市某某區某某路1號",
+  "address_lines": ["新北市某某區", "某某路1號"],
+  "zip": "100001",
+  "envelope_tel": "TEL:02-12345678 FAX:02-12345670",
+  "own_address_hint": "某某區某某路",
+  "envelope_printer": "",
+  "mailing_folder": ""
+}

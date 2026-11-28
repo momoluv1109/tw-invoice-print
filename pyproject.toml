@@ -1,0 +1,5 @@
+# 這個程式是直接從原始碼執行的(雙擊 run_invoice_app.bat),不做成套件安裝。
+# 這裡只放測試設定。
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
