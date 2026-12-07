@@ -143,8 +143,9 @@ def _field(label, x, y, font, size, align="left", pitch=0.0, col=None, row=None,
 
 
 # x:文字起點(靠右時為終點),y:文字基線,單位皆為 pt,原點在紙張左上角。
-# 預設值由現有 Word 發票範本的文字方塊、邊界與固定行高換算而來。
-ROW_BASELINES = (119.3, 135.7, 152.9, 169.9, 186.9)
+# 預設值是實際印在 210×120 公厘手寫三聯式發票上、對準後存下來的位置。
+ROW_BASELINES = (119.4, 135.8, 153.0, 170.0, 187.0)
+QTY_SIZES = (9.5, 9.5, 9.5, 10, 10)    # 前三列數量欄位比較窄,字小半號
 # 舊版的預設值,統編與大寫的字距算得不準。版面裡還是這些值就代表沒手動調過,改用現在的預設。
 OUTDATED_DEFAULTS = {"taxid": {"x": 107.7, "pitch": 15.31}, "month": {"x": 313.1},
                      "chinese": {"x": 86.8, "pitch": 19.58}}
@@ -152,21 +153,22 @@ OUTDATED_DEFAULTS = {"taxid": {"x": 107.7, "pitch": 15.31}, "month": {"x": 313.1
 
 def _handwritten_fields():
     fields = {
-        "buyer": _field("買受人", 92.9, 53.9, NAME_FONT, 12, sample="買受人公司全名"),
-        "taxid": _field("統一編號", 95.7, 71.9, NUM_FONT, 12, pitch=17.0, sample="12345678"),
-        "month": _field("月", 315.5, 70.9, NUM_FONT, 12, col="date", sample="10"),
-        "day": _field("日", 344.9, 70.9, NUM_FONT, 12, col="date", sample="22"),
+        "buyer": _field("買受人", 126.6, 54.5, NAME_FONT, 12, sample="買受人公司全名"),
+        "taxid": _field("統一編號", 133.0, 72.0, NUM_FONT, 12, pitch=16.16, sample="12345678"),
+        "month": _field("月", 347.0, 72.1, NUM_FONT, 12, col="date", sample="10"),
+        "day": _field("日", 377.6, 72.7, NUM_FONT, 12, col="date", sample="22"),
     }
     for i, y in enumerate(ROW_BASELINES, 1):
-        fields[f"name{i}"] = _field(f"品名{i}", 56.9, y, NAME_FONT, 11, col="name", row=i, sample=f"品名{i}")
-        fields[f"qty{i}"] = _field(f"數量{i}", 196.0, y, NUM_FONT, 10, "right", col="qty", row=i, sample="100kg")
-        fields[f"price{i}"] = _field(f"單價{i}", 218.9, y, NUM_FONT, 10, col="price", row=i, sample="85")
-        fields[f"amt{i}"] = _field(f"金額{i}", 309.0, y, NUM_FONT, 10, "right", col="amt", row=i, sample="8,500")
-    fields["subtotal"] = _field("銷售額合計", 309.0, 204.3, NUM_FONT, 10, "right", col="totals", sample="8,500")
-    fields["tax"] = _field("營業稅", 309.0, 224.1, NUM_FONT, 10, "right", col="totals", sample="425")
-    fields["total"] = _field("總計", 309.0, 241.9, NUM_FONT, 10, "right", col="totals", sample="8,925")
-    fields["vmark"] = _field("應稅 V", 146.9, 226.5, NUM_FONT, 11, sample="V")
-    fields["chinese"] = _field("大寫金額", 89.5, 259.9, NAME_FONT, 11, pitch=26.95, sample="零零零零零捌玖貳伍")
+        name_y = 135.2 if i == 2 else y     # 第二列品名實際對準的位置比其他欄位高一點
+        fields[f"name{i}"] = _field(f"品名{i}", 91.8, name_y, NAME_FONT, 11, col="name", row=i, sample=f"品名{i}")
+        fields[f"qty{i}"] = _field(f"數量{i}", 227.9, y, NUM_FONT, QTY_SIZES[i - 1], "right", col="qty", row=i, sample="100kg")
+        fields[f"price{i}"] = _field(f"單價{i}", 253.8, y, NUM_FONT, 10, col="price", row=i, sample="85")
+        fields[f"amt{i}"] = _field(f"金額{i}", 343.9, y, NUM_FONT, 10, "right", col="amt", row=i, sample="8,500")
+    fields["subtotal"] = _field("銷售額合計", 343.9, 204.4, NUM_FONT, 10, "right", col="totals", sample="8,500")
+    fields["tax"] = _field("營業稅", 343.9, 224.2, NUM_FONT, 10, "right", col="totals", sample="425")
+    fields["total"] = _field("總計", 343.9, 242.0, NUM_FONT, 10, "right", col="totals", sample="8,925")
+    fields["vmark"] = _field("應稅 V", 181.8, 226.6, NUM_FONT, 11, sample="V")
+    fields["chinese"] = _field("大寫金額", 122.1, 262.3, NAME_FONT, 11, pitch=26.36, sample="零零零零零捌玖貳伍")
     return fields
 
 
