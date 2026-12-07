@@ -1,5 +1,7 @@
 # invoice-print-app
 
+English | [繁體中文](#繁體中文)
+
 Desktop app for printing Taiwanese unified invoices (統一發票) onto the pre-printed
 government forms, plus the envelopes that go with them.
 
@@ -27,8 +29,8 @@ search. **Windows only** — printing goes through the Windows GDI print API dir
 ## Getting started
 
 ```bash
-git clone https://github.com/momoluv1109/invoice-print-app.git
-cd invoice-print-app
+git clone https://github.com/momoluv1109/tw-invoice-print.git
+cd tw-invoice-print
 pip install -r requirements.txt
 ```
 
@@ -115,3 +117,105 @@ CI runs the tests on Windows and Linux, on Python 3.10 and 3.13.
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+
+---
+
+<a id="繁體中文"></a>
+
+# 繁體中文
+
+台灣統一發票的桌面套印程式,把發票印到預先印好的政府發票上,也能印隨發票寄出的信封。
+
+選好客戶、輸入品項,程式會算出金額、5% 營業稅和大寫金額。右邊是可以拖曳的版面編輯器,
+讓每一格對準發票上已經印好的框,然後直接印在上面。
+
+所有資料都以 JSON 檔存在程式旁邊,不需要伺服器、不用註冊帳號、不上雲端。使用 Python 與 Tkinter 寫成,
+除了搜尋用的 `pypinyin` 之外沒有其他套件。**只支援 Windows**,因為列印是直接呼叫 Windows 的 GDI 列印 API。
+
+> 程式畫面是繁體中文,因為發票格式、稅務規定和信封習慣都是台灣專用。上面的英文說明是讓不讀中文的人判斷
+> 這個專案有沒有用;更詳細的中文說明在 [README.zh-TW.md](README.zh-TW.md)。
+
+## 需求
+
+- Windows(列印程式直接呼叫 `winspool.drv` 和 `gdi32`)
+- Python 3.10 以上
+- 一台裝好預印發票的印表機
+
+## 開始使用
+
+```bash
+git clone https://github.com/momoluv1109/tw-invoice-print.git
+cd tw-invoice-print
+pip install -r requirements.txt
+```
+
+然後雙擊 `run_invoice_app.bat`,或執行 `pythonw invoice_app.py`。
+
+第一次開啟時,會把 `samples/` 裡的範例客戶和品項複製到 `data/`,清單一開始就能用。
+可以用 **新增公司 / 修改公司 / 刪除公司** 按鈕和 **品項管理** 視窗修改或刪除。
+
+另外打開 `organization.json`(第一次開啟時由 `organization.sample.json` 複製出來),
+填上自己公司的名稱、地址、電話和郵遞區號。這些只有印信封才會用到,只印發票可以先不填。
+
+## 功能
+
+**發票。** 選客戶、最多填五個品項,金額、營業稅和大寫金額會邊打邊算。會檢查統一編號的檢查碼,
+有問題時只提醒、不擋下來。列印時直接印到預印的發票上。
+
+**版面編輯器。** 發票上每一格都可以拖曳到定位,用方向鍵微調(0.5 公厘,按住 Shift 為 0.1 公厘),
+也能調整大小和對齊。版面依「版面名稱」各自儲存,每種發票可以存一個。另有對位測試頁,
+在白紙上印出每一格的外框,用來檢查位置準不準。
+
+**客戶。** 在程式裡新增、修改、刪除客戶。搜尋時打字、同音字、拼音、字首都找得到,
+例如 王大明、汪達名、`wangdaming` 會找到同一家公司。從清單或 ERPNext 匯入的客戶也能改:
+程式把你改的版本另外存成一筆覆蓋資料,匯入的原始資料不動;刪掉這筆覆蓋資料就恢復原狀。
+
+**品項。** 「品項管理」維護自己的品項清單:品名、單位、常用單價和備註。品名會出現在品項下拉選單,
+選了就自動帶入單位;單價下拉選單會列出這家客戶以前的價格。也有 **從發票紀錄匯入** 按鈕,
+把已經印過的發票整理成品項清單,不用一個一個打。
+
+**信封。** 直式中式信封和橫式回郵信封(含批號的 Code 128 條碼),兩種都有各自可拖曳的版面。
+列印前程式會先問驅動程式實際會用多大的紙,和要求的大小相差超過 2 公厘就不印,避免驅動程式
+不出聲地換成 A4,讓整張往下跑位。
+
+**紀錄與匯出。** 每次列印都會記下時間和內容。任何一張發票都能匯出成 Word(寫成 RTF,
+不需要安裝 Word),可以一張一張匯出,也可以整份清單匯出。
+
+**ERPNext(選用,預設關閉)。** 如果你有在用 ERPNext,程式可以從裡面讀客戶、直接印銷售發票,
+並把發票號碼寫回去。沒有打開就不會用到,沒有 ERPNext 也能完整使用。
+
+**信封舊檔(選用)。** 如果有一個放舊信封 Word 檔的資料夾,程式可以從裡面讀出地址。
+設定 `mailing_folder` 才會啟用。
+
+## 設定檔
+
+| 檔案 | 內容 | 會上傳 git 嗎 |
+| --- | --- | --- |
+| `organization.json` | 自己公司的寄件人、地址、電話、郵遞區號、信封印表機 | 不會 |
+| `settings.json` | 印表機、版面、匯出資料夾、`erpnext` 開關、`mailing_folder` | 不會 |
+| `data/` | 客戶、品項、發票紀錄、信封資料 | 不會 |
+| `logs/` | 列印紀錄 | 不會 |
+| `layouts/` | 發票版面 | 不會 |
+| `envelope_layout.json`、`reply_layout.json` | 信封各欄位的位置 | 不會 |
+| `erp_api.json` | ERPNext 的 API 金鑰(有用的話) | 不會 |
+| `samples/` | 第一次開啟時複製進去的範例客戶和品項 | 會 |
+
+客戶和發票資料絕對不會被 commit,詳見 `.gitignore`。
+
+## 開發
+
+```bash
+pip install -r requirements.txt "pytest<9"
+python -m pytest
+```
+
+測試涵蓋「出錯了不容易發現」的部分:營業稅進位、統一編號檢查碼(包含第七碼是 `7` 的特例)、
+大寫金額、條碼編碼、檔名產生、客戶/品項資料層和設定檔讀取。測試在 Linux 和 Windows 都能跑,
+因為 Windows 的列印 DLL 是用到才載入,所以每個模組在任何系統都能 import,只是不能真的列印。
+
+CI 在 Windows 和 Linux、Python 3.10 和 3.13 上執行測試。
+
+## 授權
+
+MIT,見 [LICENSE](LICENSE)。
