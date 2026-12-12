@@ -23,6 +23,14 @@ TRANSPARENT = 1
 TA_LEFT, TA_RIGHT, TA_CENTER, TA_BASELINE = 0, 2, 6, 24
 BLACKNESS = 0x00000042
 FW_NORMAL, DEFAULT_CHARSET, OUT_TT_ONLY_PRECIS = 400, 1, 7
+BI_RGB, DIB_RGB_COLORS, SRCCOPY, HALFTONE = 0, 0, 0x00CC0020, 4
+
+
+class BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [("biSize", w.DWORD), ("biWidth", ctypes.c_long), ("biHeight", ctypes.c_long),
+                ("biPlanes", w.WORD), ("biBitCount", w.WORD), ("biCompression", w.DWORD),
+                ("biSizeImage", w.DWORD), ("biXPelsPerMeter", ctypes.c_long), ("biYPelsPerMeter", ctypes.c_long),
+                ("biClrUsed", w.DWORD), ("biClrImportant", w.DWORD)]
 
 
 class DOCINFOW(ctypes.Structure):
@@ -88,6 +96,8 @@ def _load():
     gdi32.SelectObject.restype = w.HGDIOBJ
     gdi32.DeleteObject.argtypes = [w.HGDIOBJ]
     gdi32.PatBlt.argtypes = [w.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.DWORD]
+    gdi32.SetStretchBltMode.argtypes = [w.HDC, ctypes.c_int]
+    gdi32.StretchDIBits.argtypes = [w.HDC] + [ctypes.c_int] * 8 + [ctypes.c_void_p, ctypes.c_void_p, w.UINT, w.DWORD]
 
 
 def list_printers():
@@ -244,6 +254,8 @@ def print_pages(printer, pages, width_mm, height_mm, doc_name="發票", output=N
             for item in items:
                 if item.get("kind") == "barcode":
                     _draw_barcode(hdc, item, dpi_x, dpi_y, off_x, off_y)
+                elif item.get("kind") == "image":
+                    _draw_image(hdc, item, dpi_x, dpi_y, off_x, off_y)
                 else:
                     _draw_item(hdc, item, dpi_x, dpi_y, off_x, off_y)
             if gdi32.EndPage(hdc) <= 0:
@@ -306,6 +318,20 @@ def _draw_barcode(hdc, item, dpi_x, dpi_y, off_x, off_y):
     for start, width in bar_runs(item["modules"]):
         if not gdi32.PatBlt(hdc, left + start * module, top, width * module, height, BLACKNESS):
             raise PrintError("印表機無法畫條碼")
+
+
+def _draw_image(hdc, item, dpi_x, dpi_y, off_x, off_y):
+    """印章圖片。x、y 是左上角,w、h 是印出來的大小,單位 pt;bgr 是由下往上排的 24 位元資料。"""
+    header = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), item["width"], item["height"], 1, 24, BI_RGB,
+                              len(item["bgr"]), 0, 0, 0, 0)
+    bits = ctypes.create_string_buffer(item["bgr"], len(item["bgr"]))
+    gdi32.SetStretchBltMode(hdc, HALFTONE)
+    left, top = round(item["x"] * dpi_x / 72) - off_x, round(item["y"] * dpi_y / 72) - off_y
+    width, height = round(item["w"] * dpi_x / 72), round(item["h"] * dpi_y / 72)
+    lines = gdi32.StretchDIBits(hdc, left, top, width, height, 0, 0, item["width"], item["height"],
+                                bits, ctypes.byref(header), DIB_RGB_COLORS, SRCCOPY)
+    if lines == 0:
+        raise PrintError("印表機無法印出印章圖片")
 
 
 if __name__ == "__main__":

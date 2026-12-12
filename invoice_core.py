@@ -16,6 +16,8 @@ HANDWRITTEN, REGISTER = "手寫三聯", "收銀機三聯"
 FORM_NAMES = {HANDWRITTEN: "手寫三聯式發票(210×120)", REGISTER: "三聯式收銀機結帳紙(76×140)"}
 
 NAME_FONT, NUM_FONT = "新細明體", "Verdana"
+MAX_PRICE_PLACES = 4        # 單價最多印到小數第四位
+STAMP = "stamp"             # 版面上印章那一格的代號
 
 
 def parse_number(text):
@@ -43,6 +45,20 @@ def format_number(value):
     return format(value.normalize() if value % 1 else value.quantize(Decimal(1)), ",f")
 
 
+def round_price(value, places=None):
+    """單價四捨五入到 places 位小數;places 是 None 時照輸入,不動。"""
+    if value is None or places is None:
+        return value
+    return value.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
+
+
+def format_price(value, places=None):
+    """places 是 None 時和 format_number 一樣;有給就固定印幾位小數:85 -> 85.00。"""
+    if places is None:
+        return format_number(value)
+    return format(round_price(value, places), ",f")
+
+
 def chinese_amount(total):
     """10500 -> 零零零零壹零伍零零"""
     if total < 0 or total >= 10 ** CHINESE_CELLS:
@@ -68,20 +84,22 @@ def valid_invoice_no(number):
     return re.fullmatch(r"[A-Z]{2}\d{8}", number or "") is not None
 
 
-def compute(rows, totals=None):
-    """rows: [(品名, 數量文字, 單位, 單價文字)];回傳每列金額與合計。totals 是 ERP 的合計,有給就照它,不重算。"""
+def compute(rows, totals=None, price_places=None):
+    """rows: [(品名, 數量文字, 單位, 單價文字)];回傳每列金額與合計。totals 是 ERP 的合計,有給就照它,不重算。
+    price_places:單價取到小數第幾位。金額用取過位數的單價算,印出來的數量乘單價才會等於金額。"""
     amounts = []
     for _, qty, _, price in rows:
-        q, p = parse_number(qty), parse_number(price)
+        q, p = parse_number(qty), round_price(parse_number(price), price_places)
         amounts.append(round_half_up(q * p) if q is not None and p is not None else None)
     subtotal = sum(a for a in amounts if a is not None)
     tax = round_half_up(subtotal * TAX_RATE)
     return {"amounts": amounts, "subtotal": subtotal, "tax": tax, "total": subtotal + tax, **(totals or {})}
 
 
-def build_values(buyer, tax_id, month, day, rows, totals=None):
-    """產生要印在每一格的文字;空的格子不在結果中。"""
-    result = compute(rows, totals)
+def build_values(buyer, tax_id, month, day, rows, totals=None, price_places=None, show_qty_price=True):
+    """產生要印在每一格的文字;空的格子不在結果中。
+    show_qty_price 是 False 時數量和單價都不印,只印品名和金額。"""
+    result = compute(rows, totals, price_places)
     values = {"buyer": buyer.strip(), "taxid": tax_id.strip()}
     if str(month).strip():
         values["month"] = f"{int(month):02d}"
@@ -90,8 +108,9 @@ def build_values(buyer, tax_id, month, day, rows, totals=None):
     for i, (name, qty, unit, price) in enumerate(rows, 1):
         q, p, amount = parse_number(qty), parse_number(price), result["amounts"][i - 1]
         values[f"name{i}"] = name.strip()
-        values[f"qty{i}"] = f"{format_number(q)}{unit.strip()}" if q is not None else ""
-        values[f"price{i}"] = format_number(p) if p is not None else ""
+        if show_qty_price:
+            values[f"qty{i}"] = f"{format_number(q)}{unit.strip()}" if q is not None else ""
+            values[f"price{i}"] = format_price(p, price_places) if p is not None else ""
         values[f"amt{i}"] = format_int(amount) if amount is not None else ""
     if result["subtotal"] > 0:
         values["subtotal"] = format_int(result["subtotal"])
@@ -102,7 +121,7 @@ def build_values(buyer, tax_id, month, day, rows, totals=None):
     return {k: v for k, v in values.items() if v}, result
 
 
-def invoice_problems(buyer, tax_id, month, day, rows):
+def invoice_problems(buyer, tax_id, month, day, rows, price_places=None):
     """回傳 (必須修正的錯誤, 僅需提醒的事項)。"""
     errors, warnings = [], []
     if not buyer.strip():
@@ -121,7 +140,10 @@ def invoice_problems(buyer, tax_id, month, day, rows):
         if not (name.strip() or qty.strip() or price.strip()):
             continue
         filled += 1
-        q, p = parse_number(qty), parse_number(price)
+        q, typed = parse_number(qty), parse_number(price)
+        p = round_price(typed, price_places)
+        if p is not None and p != typed and p > 0:
+            warnings.append(f"第 {i} 列單價 {format_number(typed)} 會四捨五入成 {format_price(p, price_places)}")
         if not name.strip():
             errors.append(f"第 {i} 列沒有品名")
         if q is None or q <= 0:
@@ -130,7 +152,7 @@ def invoice_problems(buyer, tax_id, month, day, rows):
             errors.append(f"第 {i} 列單價不正確")
     if not filled:
         errors.append("請至少輸入一個品項")
-    elif not errors and compute(rows)["total"] >= 10 ** CHINESE_CELLS:
+    elif not errors and compute(rows, price_places=price_places)["total"] >= 10 ** CHINESE_CELLS:
         errors.append("金額超出發票大寫欄位")
     return errors, warnings
 
@@ -140,6 +162,16 @@ def invoice_problems(buyer, tax_id, month, day, rows):
 def _field(label, x, y, font, size, align="left", pitch=0.0, col=None, row=None, sample=""):
     return {"label": label, "x": x, "y": y, "font": font, "size": size, "align": align,
             "pitch": pitch, "col": col, "row": row, "sample": sample}
+
+
+def _stamp_field(x_mm, y_mm, width_mm):
+    """印章圖片:x、y 是左上角(pt),w 是寬度(公厘),高度照圖片比例。"""
+    field = _field("印章", x_mm * MM, y_mm * MM, NAME_FONT, 10)
+    field.update(kind="image", w=width_mm)
+    return field
+
+
+STAMP_WIDTH_RANGE = (10.0, 100.0)   # 印章寬度可以調的範圍(公厘)
 
 
 # x:文字起點(靠右時為終點),y:文字基線,單位皆為 pt,原點在紙張左上角。
@@ -169,6 +201,8 @@ def _handwritten_fields():
     fields["total"] = _field("總計", 343.9, 242.0, NUM_FONT, 10, "right", col="totals", sample="8,925")
     fields["vmark"] = _field("應稅 V", 181.8, 226.6, NUM_FONT, 11, sample="V")
     fields["chinese"] = _field("大寫金額", 122.1, 262.3, NAME_FONT, 11, pitch=26.36, sample="零零零零零捌玖貳伍")
+    # 「營業人蓋用統一發票專用章」那一格在右半邊。估計的位置,請印對位測試頁再拖到框裡。
+    fields[STAMP] = _stamp_field(150.0, 38.0, 40.0)
     return fields
 
 
@@ -194,6 +228,7 @@ def _register_fields():
     fields["total"] = _field("總計", 205.0, 324.0, NUM_FONT, 8, "right", col="totals", sample="8,925")
     fields["vmark"] = _field("應稅 V", 55.0, 302.0, NUM_FONT, 9, sample="V")
     fields["chinese"] = _field("大寫金額", 20.0, 356.0, NAME_FONT, 8, pitch=19.0, sample="零零零零零捌玖貳伍")
+    fields[STAMP] = _stamp_field(38.0, 100.0, 30.0)
     return fields
 
 
@@ -231,6 +266,9 @@ def merge_layout(saved):
             for key in ("x", "y", "size", "pitch"):
                 if isinstance(values.get(key), (int, float)) and values[key] != outdated.get(key):
                     layout["fields"][fid][key] = float(values[key])
+            if "w" in layout["fields"][fid] and isinstance(values.get("w"), (int, float)):
+                low, high = STAMP_WIDTH_RANGE
+                layout["fields"][fid]["w"] = min(max(float(values["w"]), low), high)
             if values.get("align") in ("left", "right"):
                 layout["fields"][fid]["align"] = values["align"]
             if isinstance(values.get("font"), str) and values["font"]:
@@ -239,7 +277,7 @@ def merge_layout(saved):
 
 
 def layout_to_save(layout):
-    fields = {fid: {k: f[k] for k in ("x", "y", "font", "size", "align", "pitch")}
+    fields = {fid: {k: f[k] for k in ("x", "y", "font", "size", "align", "pitch", "w") if k in f}
               for fid, f in layout["fields"].items()}
     return {"form": layout.get("form", HANDWRITTEN), "page_w_mm": layout["page_w_mm"],
             "page_h_mm": layout["page_h_mm"], "fields": fields}
@@ -259,9 +297,11 @@ def group_members(layout, fid, mode):
 
 
 def print_items(layout, values):
-    """轉成印表機要畫的文字清單。"""
+    """轉成印表機要畫的文字清單。印章是圖片,另外由 stamp_item 產生。"""
     items = []
     for fid, field in layout["fields"].items():
+        if field.get("kind") == "image":
+            continue
         text = values.get(fid, "")
         if text:
             item = copy.copy(field)
@@ -271,4 +311,19 @@ def print_items(layout, values):
 
 
 def sample_values(layout):
-    return {fid: f["sample"] for fid, f in layout["fields"].items()}
+    return {fid: f["sample"] for fid, f in layout["fields"].items() if f["sample"]}
+
+
+def stamp_size(layout, image_px):
+    """印章在紙上的 (寬, 高) pt。image_px 是圖片的 (寬, 高) 像素;沒有圖時當成正方形。"""
+    width = layout["fields"][STAMP]["w"] * MM
+    if not image_px or not image_px[0]:
+        return width, width
+    return width, width * image_px[1] / image_px[0]
+
+
+def stamp_item(layout, image):
+    """印表機要畫的印章。image 是 {"width", "height", "bgr"}:像素寬高與由下往上排的 24 位元 BGR 資料(見 stamp.py)。"""
+    field = layout["fields"][STAMP]
+    width, height = stamp_size(layout, (image["width"], image["height"]))
+    return {"kind": "image", "x": field["x"], "y": field["y"], "w": width, "h": height, **image}

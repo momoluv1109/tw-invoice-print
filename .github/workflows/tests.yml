@@ -50,6 +50,6 @@ jobs:
       - name: Import the printer-free modules (Linux)
         if: runner.os == 'Linux'
         run: |
-          python -c "import catalog, invoice_core, company_search, code128, doc_text, word_export, print_log, organization, envelope, reply_envelope, mailing, erp_link, win_print"
+          python -c "import catalog, invoice_core, company_search, code128, doc_text, word_export, print_log, organization, envelope, reply_envelope, mailing, erp_link, win_print, stamp"
       - name: Byte-compile every module
         run: python -m compileall -q .

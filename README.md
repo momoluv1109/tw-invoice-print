@@ -55,6 +55,12 @@ arrow keys (0.5 mm, or 0.1 mm with Shift), resized and realigned. Layouts are sa
 profile, so you can keep one per form type. There is an alignment test page that prints
 the field outlines on blank paper to check registration.
 
+**Stamp, quantity/price and decimals.** Three settings under the line items: print
+the seller's invoice stamp (統一發票專用章) from a PNG or GIF you choose, which then
+appears as a draggable, resizable box in the layout editor; leave the quantity and
+unit-price columns off the printout; and print unit prices with a fixed 0 to 4 decimal
+places, with the amount worked out from the rounded price so the printed figures add up.
+
 **Customers.** Add, edit and delete customers in the app. Search matches on characters,
 homophones, pinyin and initials — 王大明, 汪達名 and `wangdaming` all find the same
 company. Customers imported from a list, or from ERPNext, can be edited too: the app

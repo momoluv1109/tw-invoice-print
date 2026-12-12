@@ -181,3 +181,84 @@ def test_print_items_only_includes_filled_cells():
     layout = core.default_layout()
     items = core.print_items(layout, {"buyer": "某某公司", "taxid": ""})
     assert [i["text"] for i in items] == ["某某公司"]
+
+
+# ---------------------------------------------------------------- 單價位數、數量單價、印章
+
+ROW = [("鋼筋", "3", "kg", "12.345")]
+
+
+def test_format_price_pads_to_the_chosen_places():
+    assert core.format_price(Decimal("85"), 0) == "85"
+    assert core.format_price(Decimal("85"), 2) == "85.00"
+    assert core.format_price(Decimal("1234.5"), 1) == "1,234.5"
+    assert core.format_price(Decimal("12.345"), 2) == "12.35"       # 四捨五入,不是銀行家捨入
+    assert core.format_price(Decimal("12.5"), 0) == "13"
+    assert core.format_price(Decimal("12.50"), None) == "12.5"      # 沒選位數:和以前一樣
+
+
+def test_amount_uses_the_rounded_price_so_the_printout_adds_up():
+    values, result = core.build_values("甲公司", "", 1, 2, ROW, price_places=0)
+    assert values["price1"] == "12"
+    assert result["amounts"] == [36]                            # 3 × 12,不是 3 × 12.345
+    values, result = core.build_values("甲公司", "", 1, 2, ROW, price_places=2)
+    assert values["price1"] == "12.35"
+    assert result["amounts"] == [37]                            # 3 × 12.35 = 37.05
+
+
+def test_without_places_the_price_prints_as_typed():
+    values, result = core.build_values("甲公司", "", 1, 2, ROW)
+    assert values["price1"] == "12.345"
+    assert result["amounts"] == [37]
+
+
+def test_hiding_qty_and_price_keeps_name_and_amount():
+    values, _ = core.build_values("甲公司", "", 1, 2, ROW, show_qty_price=False)
+    assert "qty1" not in values and "price1" not in values
+    assert values["name1"] == "鋼筋" and values["amt1"] == "37" and values["total"] == "39"
+
+
+def test_rounding_the_price_is_a_warning_and_rounding_to_zero_is_an_error():
+    _, warnings = core.invoice_problems("甲公司", "", 1, 2, ROW, price_places=1)
+    assert any("12.3" in w for w in warnings)
+    errors, _ = core.invoice_problems("甲公司", "", 1, 2, [("鋼筋", "3", "kg", "0.4")], price_places=0)
+    assert "第 1 列單價不正確" in errors
+    _, warnings = core.invoice_problems("甲公司", "", 1, 2, [("鋼筋", "3", "kg", "85")], price_places=2)
+    assert warnings == ["這家公司沒有統一編號"]                   # 85 -> 85.00 沒有變,不必提醒
+
+
+def test_every_form_has_a_stamp_that_is_not_printed_as_text():
+    for form in core.FORMS:
+        layout = core.default_layout(form)
+        stamp = layout["fields"][core.STAMP]
+        assert stamp["kind"] == "image"
+        assert stamp["x"] + stamp["w"] * core.MM <= layout["page_w_mm"] * core.MM
+        items = core.print_items(layout, {core.STAMP: "x", **core.sample_values(layout)})
+        assert all(item.get("kind") != "image" for item in items)
+
+
+def test_stamp_width_is_saved_and_clamped():
+    layout = core.default_layout()
+    layout["fields"][core.STAMP]["w"] = 33.0
+    saved = core.layout_to_save(layout)
+    assert saved["fields"][core.STAMP]["w"] == 33.0
+    assert "w" not in saved["fields"]["buyer"]
+    assert core.merge_layout(saved)["fields"][core.STAMP]["w"] == 33.0
+    saved["fields"][core.STAMP]["w"] = 999
+    assert core.merge_layout(saved)["fields"][core.STAMP]["w"] == core.STAMP_WIDTH_RANGE[1]
+
+
+def test_old_layouts_without_a_stamp_get_the_default_one():
+    saved = core.layout_to_save(core.default_layout())
+    del saved["fields"][core.STAMP]
+    assert core.merge_layout(saved)["fields"][core.STAMP] == core.default_layout()["fields"][core.STAMP]
+
+
+def test_stamp_keeps_the_image_aspect_ratio():
+    layout = core.default_layout()
+    layout["fields"][core.STAMP]["w"] = 40.0
+    item = core.stamp_item(layout, {"width": 200, "height": 100, "bgr": b""})
+    assert item["kind"] == "image"
+    assert item["w"] == pytest.approx(40 * core.MM)
+    assert item["h"] == pytest.approx(20 * core.MM)
+    assert core.stamp_size(layout, None) == (pytest.approx(40 * core.MM),) * 2
