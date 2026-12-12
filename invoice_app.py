@@ -23,6 +23,7 @@ import paper_dialog
 import print_log
 import reply_envelope
 import reply_tab
+import stamp
 import win_print
 import word_dialog
 import word_export
@@ -47,6 +48,11 @@ SAMPLES_DIR = "samples"         # 第一次開啟時複製到 data/ 的範例資
 SAMPLES = (("companies.json", "my_companies.json"), ("products.json", "products.json"))
 ENVELOPE_LAYOUT_FILE = "envelope_layout.json"   # 信封每一格的位置,只存在這台電腦
 REPLY_LAYOUT_FILE = "reply_layout.json"         # 回郵信封每一格的位置
+STAMP_SETTING = "stamp"                 # settings.json:要不要印印章
+QTY_PRICE_SETTING = "print_qty_price"   # settings.json:要不要印數量和單價
+PLACES_SETTING = "price_places"         # settings.json:單價印到小數第幾位;沒設定時照輸入
+STAMP_PREVIEW_MAX_PX = 3000             # 印章預覽放大時,中間的圖最大幾像素
+NO_PLACES = -1                          # 單價位數還沒選過:照輸入的樣子印
 
 
 def read_json(path, fallback):
@@ -329,6 +335,9 @@ class InvoiceApp(tk.Tk):
         self.drag = None
         self._syncing_props = False
         self.values = {}
+        self.stamp_photo = None
+        self.stamp_previews = {}    # 縮放倍數 -> 預覽用的小圖
+        self._load_stamp()
 
         self._build_ui()
         if self.seeded:
@@ -556,6 +565,7 @@ class InvoiceApp(tk.Tk):
         # 由下往上排:視窗變矮時只有公司清單會縮小,列印按鈕一定看得到
         self._build_actions(left)
         self._build_totals(left)
+        self._build_options(left)
         self._build_rows(left)
         self._build_company(left)
         self.right_tabs = ttk.Notebook(right)
@@ -697,6 +707,85 @@ class InvoiceApp(tk.Tk):
         ttk.Label(sums, textvariable=self.chinese_text, style="Total.TLabel").grid(row=3, column=1, sticky="e", padx=6)
         ttk.Button(sums, text="清除品項", command=self._clear_rows).grid(row=4, column=0, sticky="w", pady=(4, 0))
 
+    def _build_options(self, parent):
+        """印章、要不要印數量單價、單價印到小數第幾位。都記在 settings.json。"""
+        box = ttk.Frame(parent)
+        box.pack(side="bottom", fill="x", pady=(6, 0))
+        seal = ttk.LabelFrame(box, text="印章", padding=(6, 2))
+        seal.pack(side="left", fill="y")
+        self.stamp_on = tk.BooleanVar(value=bool(self.settings.get(STAMP_SETTING)) and self.stamp_photo is not None)
+        for value, text in ((True, "要印章"), (False, "不要印章")):
+            ttk.Radiobutton(seal, text=text, value=value, variable=self.stamp_on,
+                            command=self._on_stamp_toggle).grid(row=int(not value), column=0, sticky="w")
+        ttk.Button(seal, text="印章圖檔…", command=self.choose_stamp).grid(row=0, column=1, rowspan=2, padx=(6, 0))
+
+        qty = ttk.LabelFrame(box, text="單價數量", padding=(6, 2))
+        qty.pack(side="left", fill="y", padx=(6, 0))
+        self.qty_price_on = tk.BooleanVar(value=self.settings.get(QTY_PRICE_SETTING, True) is not False)
+        for value, text in ((True, "要印"), (False, "不要印")):
+            ttk.Radiobutton(qty, text=text, value=value, variable=self.qty_price_on,
+                            command=self._on_option_change).grid(row=int(not value), column=0, sticky="w")
+
+        places = ttk.LabelFrame(box, text="單價位數", padding=(6, 2))
+        places.pack(side="left", fill="both", expand=True, padx=(6, 0))
+        saved = self.settings.get(PLACES_SETTING)
+        valid = isinstance(saved, int) and not isinstance(saved, bool) and 0 <= saved <= core.MAX_PRICE_PLACES
+        self.price_places_var = tk.IntVar(value=saved if valid else NO_PLACES)
+        for n in range(core.MAX_PRICE_PLACES + 1):
+            ttk.Radiobutton(places, text="無小數位" if n == 0 else f"小數位+{n}", value=n, style="Toolbutton",
+                            variable=self.price_places_var, command=self._on_option_change).pack(
+                side="left", padx=1, pady=4, ipady=3)
+
+    def _price_places(self):
+        """單價印到小數第幾位;None 表示照輸入的樣子。"""
+        value = self.price_places_var.get()
+        return None if value == NO_PLACES else value
+
+    def _on_option_change(self):
+        self._save_settings()
+        self._recalc()
+
+    def _on_stamp_toggle(self):
+        if self.stamp_on.get() and self.stamp_photo is None and not self.choose_stamp():
+            self.stamp_on.set(False)
+        self._on_option_change()
+
+    def _stamp_dir(self):
+        return self._path("data")
+
+    def _load_stamp(self):
+        """讀 data/ 裡的印章圖檔。讀不到就當作沒有印章。"""
+        self.stamp_photo, self.stamp_previews = None, {}
+        path = stamp.find(self._stamp_dir())
+        if path:
+            try:
+                self.stamp_photo = stamp.load_photo(self, path)
+            except tk.TclError:
+                self.stamp_photo = None
+
+    def choose_stamp(self):
+        """選一張印章圖(PNG 或 GIF),複製到 data/。成功回傳 True。"""
+        path = filedialog.askopenfilename(parent=self, title="選擇印章圖檔", filetypes=stamp.FILE_TYPES)
+        if not path:
+            return False
+        try:
+            stamp.load_photo(self, path)
+            stamp.save_copy(path, self._stamp_dir())
+        except (tk.TclError, ValueError, OSError) as exc:
+            messagebox.showerror("印章圖檔", f"這個檔案不能當印章用:\n{exc}\n\n請用 PNG 或 GIF 圖檔。", parent=self)
+            return False
+        self._load_stamp()
+        self.stamp_on.set(True)
+        self._on_option_change()
+        self.status.set("已換上新的印章圖檔。請印一張對位測試頁,把右邊的「印章」拖到專用章的框裡。")
+        return True
+
+    def _stamp_items(self):
+        """這次要印的印章;沒開或沒有圖時是空的。"""
+        if not self.stamp_on.get() or self.stamp_photo is None:
+            return []
+        return [core.stamp_item(self.layout, stamp.printable(self.stamp_photo))]
+
     def _build_actions(self, parent):
         act = ttk.Frame(parent)
         act.pack(side="bottom", fill="x", pady=(6, 0))
@@ -765,9 +854,12 @@ class InvoiceApp(tk.Tk):
         ttk.Label(props, textvariable=self.prop_name, width=11, style="Total.TLabel").pack(side="left")
         self.prop_x, self.prop_y, self.prop_size, self.prop_pitch = (tk.StringVar() for _ in range(4))
         self.prop_widgets = []
+        self.prop_labels = []
         for title, var, low, high, step in (("X 公厘", self.prop_x, 0, 420, 0.5), ("Y 公厘", self.prop_y, 0, 420, 0.5),
                                             ("字級", self.prop_size, 6, 30, 0.5), ("字距 公厘", self.prop_pitch, 1, 30, 0.1)):
-            ttk.Label(props, text=title).pack(side="left", padx=(10, 2))
+            label = ttk.Label(props, text=title)
+            label.pack(side="left", padx=(10, 2))
+            self.prop_labels.append(label)
             spin = ttk.Spinbox(props, from_=low, to=high, increment=step, width=6, textvariable=var,
                                command=self._apply_props, state="disabled")
             spin.pack(side="left")
@@ -1105,10 +1197,11 @@ class InvoiceApp(tk.Tk):
         linked = self._linked_invoice()
         totals = linked["totals"] if linked else None
         try:
-            self.values, result = core.build_values(self.buyer.get(), self.tax_id.get(), month, day, rows, totals)
+            self.values, result = core.build_values(self.buyer.get(), self.tax_id.get(), month, day, rows, totals,
+                                                    self._price_places(), self.qty_price_on.get())
             chinese = self.values.get("chinese", "零" * core.CHINESE_CELLS)
         except ValueError:
-            result = core.compute(rows, totals)
+            result = core.compute(rows, totals, self._price_places())
             self.values = {}
             chinese = "金額過大"
         self._show_erp_note(linked)
@@ -1166,6 +1259,9 @@ class InvoiceApp(tk.Tk):
     def _draw_field(self, fid, field, group):
         canvas, s = self.canvas, self.scale
         ox, oy = self.origin
+        if field.get("kind") == "image":
+            self._draw_stamp(fid, field, group)
+            return
         text = self.values.get(fid, "")
         color = COLOR_TEXT if text else COLOR_SAMPLE
         text = text or field["sample"]
@@ -1191,6 +1287,43 @@ class InvoiceApp(tk.Tk):
             canvas.create_rectangle(*box, outline=COLOR_GROUP, width=1)
         else:
             canvas.create_rectangle(*box, outline=COLOR_BOX, dash=(2, 3))
+
+    def _draw_stamp(self, fid, field, group):
+        """印章的預覽。Tk 的圖只能整數倍縮放,所以圖是大約的大小,框才是實際印出來的範圍。"""
+        canvas, s = self.canvas, self.scale
+        ox, oy = self.origin
+        photo = self.stamp_photo
+        size = (photo.width(), photo.height()) if photo else None
+        width, height = core.stamp_size(self.layout, size)
+        x0, y0 = ox + field["x"] * s, oy + field["y"] * s
+        x1, y1 = x0 + width * s, y0 + height * s
+        printing = photo is not None and self.stamp_on.get()
+        if photo is not None:
+            canvas.create_image((x0 + x1) / 2, (y0 + y1) / 2, image=self._stamp_preview(width * s / photo.width()))
+            if not printing:
+                canvas.create_rectangle(x0, y0, x1, y1, fill="white", stipple="gray50", outline="")
+        else:
+            canvas.create_text((x0 + x1) / 2, (y0 + y1) / 2, text="印章\n(未選圖檔)", fill=COLOR_SAMPLE,
+                               font=(UI_FONT, max(7, round(9 * s))), justify="center")
+        self.boxes[fid] = (x0, y0, x1, y1)
+        if fid == self.selected_field:
+            canvas.create_rectangle(x0, y0, x1, y1, outline=COLOR_SELECTED, width=2)
+        elif fid in group:
+            canvas.create_rectangle(x0, y0, x1, y1, outline=COLOR_GROUP, width=1)
+        else:
+            canvas.create_rectangle(x0, y0, x1, y1, outline=COLOR_BOX, dash=(2, 3))
+
+    def _stamp_preview(self, ratio):
+        """縮放到大約 ratio 倍的印章。Tk 只能先放大整數倍再縮小整數倍,所以挑最接近的 放大/縮小 組合。"""
+        photo = self.stamp_photo
+        biggest = max(photo.width(), photo.height())
+        choices = [(a, b) for a in range(1, 4) for b in range(1, 25) if a * biggest <= STAMP_PREVIEW_MAX_PX]
+        key = min(choices or [(1, 1)], key=lambda ab: (abs(ab[0] / ab[1] - ratio), ab[0]))
+        if key not in self.stamp_previews:
+            zoom, sub = key
+            image = photo.zoom(zoom) if zoom > 1 else photo
+            self.stamp_previews[key] = image.subsample(sub) if sub > 1 else image
+        return self.stamp_previews[key]
 
     def _hit(self, x, y):
         hits = [fid for fid, (x0, y0, x1, y1) in self.boxes.items() if x0 <= x <= x1 and y0 <= y <= y1]
@@ -1246,16 +1379,21 @@ class InvoiceApp(tk.Tk):
         state = "normal" if fid else "disabled"
         for widget in self.prop_widgets[:-1]:
             widget.configure(state=state)
+        image = bool(fid) and self.layout["fields"][fid].get("kind") == "image"
+        # 印章沒有字級,同一個欄位改成調寬度
+        low, high = core.STAMP_WIDTH_RANGE if image else (6, 30)
+        self.prop_labels[2].configure(text="寬 公厘" if image else "字級")
+        self.prop_widgets[2].configure(from_=low, to=high, increment=1 if image else 0.5)
         if fid:
             field = self.layout["fields"][fid]
             self.prop_name.set(field["label"])
             self.prop_x.set(f"{field['x'] / core.MM:.1f}")
             self.prop_y.set(f"{field['y'] / core.MM:.1f}")
-            self.prop_size.set(f"{field['size']:g}")
+            self.prop_size.set(f"{field['w']:g}" if image else f"{field['size']:g}")
             self.prop_pitch.set(f"{field['pitch'] / core.MM:.2f}" if field["pitch"] else "")
             self.pitch_spin.configure(state="normal" if field["pitch"] else "disabled")
             self.prop_align.set("靠右" if field["align"] == "right" else "靠左")
-            self.align_combo.configure(state="disabled" if field["pitch"] else "readonly")
+            self.align_combo.configure(state="disabled" if field["pitch"] or image else "readonly")
         else:
             self.prop_name.set("(點選一格)")
             for var in (self.prop_x, self.prop_y, self.prop_size, self.prop_pitch, self.prop_align):
@@ -1280,12 +1418,15 @@ class InvoiceApp(tk.Tk):
             field["x"] = new_x
         if f"{field['y'] / core.MM:.1f}" != self.prop_y.get():
             field["y"] = new_y
-        field["size"] = read(self.prop_size, 6, 30, field["size"])
-        if field["pitch"]:
-            if f"{field['pitch'] / core.MM:.2f}" != self.prop_pitch.get():
-                field["pitch"] = read(self.prop_pitch, 1, 30, field["pitch"] / core.MM) * core.MM
+        if field.get("kind") == "image":
+            field["w"] = read(self.prop_size, *core.STAMP_WIDTH_RANGE, field["w"])
         else:
-            field["align"] = "right" if self.prop_align.get() == "靠右" else "left"
+            field["size"] = read(self.prop_size, 6, 30, field["size"])
+            if field["pitch"]:
+                if f"{field['pitch'] / core.MM:.2f}" != self.prop_pitch.get():
+                    field["pitch"] = read(self.prop_pitch, 1, 30, field["pitch"] / core.MM) * core.MM
+            else:
+                field["align"] = "right" if self.prop_align.get() == "靠右" else "left"
         self._redraw()
         self._save_layout()
 
@@ -1314,6 +1455,9 @@ class InvoiceApp(tk.Tk):
 
     def _save_settings(self):
         self.settings.update(profile=self.profile, printer=self.printer.get())
+        if hasattr(self, "price_places_var"):
+            self.settings.update({STAMP_SETTING: self.stamp_on.get(), QTY_PRICE_SETTING: self.qty_price_on.get(),
+                                  PLACES_SETTING: self._price_places()})
         write_json(self._path("settings.json"), self.settings)
 
     def _form(self):
@@ -1379,7 +1523,8 @@ class InvoiceApp(tk.Tk):
         """送出列印並在背景記錄;成功時回傳印表機實際紙張,失敗回傳 None。"""
         items = core.print_items(self.layout, values)
         try:
-            paper = win_print.print_page(self.printer.get(), items, self.layout["page_w_mm"],
+            # 印章不記進列印紀錄(只記文字),所以另外加在要送出的清單後面
+            paper = win_print.print_page(self.printer.get(), items + self._stamp_items(), self.layout["page_w_mm"],
                                          self.layout["page_h_mm"], doc_name, output)
         except win_print.PrintError as exc:
             self._write_log(self._print_record(kind, items, error=str(exc)))
@@ -1399,7 +1544,8 @@ class InvoiceApp(tk.Tk):
 
     def print_invoice(self, output=None):
         rows = self._rows_data()
-        errors, warnings = core.invoice_problems(self.buyer.get(), self.tax_id.get(), self.month.get(), self.day.get(), rows)
+        errors, warnings = core.invoice_problems(self.buyer.get(), self.tax_id.get(), self.month.get(), self.day.get(),
+                                                 rows, self._price_places())
         if errors:
             messagebox.showerror("無法列印", "\n".join(errors), parent=self)
             return False
@@ -1421,6 +1567,8 @@ class InvoiceApp(tk.Tk):
             lines = [f"開立公司:{erp['seller']}", f"發票號碼:{number or '(先不填)'}"] + lines
         elif self.erp_invoice:
             warnings.append(f"品項金額和 ERP 發票 {self.erp_invoice['erp_invoice']} 不同,這次列印不會對應到 ERP")
+        lines.append("印章:" + ("要印" if self.stamp_on.get() else "不印")
+                     + ("" if self.qty_price_on.get() else ",數量和單價不印"))
         if warnings:
             lines += ["", "請注意:"] + warnings
         if not messagebox.askokcancel("確認列印", "\n".join(lines), parent=self):
@@ -1471,7 +1619,8 @@ class InvoiceApp(tk.Tk):
         company = self.selected_company if self.selected_company and self.selected_company["name"] == buyer else {}
         rows = self._rows_data()
         erp = self._linked_invoice()
-        result = core.compute(rows, erp["totals"] if erp else None)
+        places = self._price_places()
+        result = core.compute(rows, erp["totals"] if erp else None, places)
         if erp:
             record.update(erp_invoice=erp["erp_invoice"], invoice_no=erp["invoice_no"], seller=erp["seller"])
         record.update(
@@ -1480,7 +1629,7 @@ class InvoiceApp(tk.Tk):
             subtotal=core.format_int(result["subtotal"]), tax=core.format_int(result["tax"]),
             total=core.format_int(result["total"]), chinese=core.chinese_amount(result["total"]),
             rows=[{"name": name.strip(), "qty": core.format_number(core.parse_number(qty)), "unit": unit.strip(),
-                   "price": core.format_number(core.parse_number(price)), "amount": core.format_int(amount)}
+                   "price": core.format_price(core.parse_number(price), places), "amount": core.format_int(amount)}
                   for (name, qty, unit, price), amount in zip(rows, result["amounts"]) if amount is not None])
         return record
 
@@ -2134,7 +2283,8 @@ class InvoiceApp(tk.Tk):
 
     def export_current_invoice(self):
         """把左邊正在填的發票存成 Word 檔,不列印。"""
-        errors, warnings = core.invoice_problems(self.buyer.get(), self.tax_id.get(), self.month.get(), self.day.get(), self._rows_data())
+        errors, warnings = core.invoice_problems(self.buyer.get(), self.tax_id.get(), self.month.get(), self.day.get(),
+                                                 self._rows_data(), self._price_places())
         if errors:
             messagebox.showerror("無法匯出", "\n".join(errors), parent=self)
             return []
